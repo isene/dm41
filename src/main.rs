@@ -159,16 +159,37 @@ fn attach() -> bool {
         return false;
     }
     let Ok(me) = std::fs::metadata("/proc/self") else { return false };
+    if std::fs::read_to_string("/proc/mounts").is_ok_and(|t| stale(&t)) {
+        sudo(&["/usr/bin/umount", POINT]);
+    }
     sudo(&["/usr/bin/mount", "-o", &format!("rw,uid={},gid={}", me.uid(), me.gid()), DEV, POINT])
 }
 
-/// Unmount the calculator's disk, wherever it is mounted.
+/// Unmount the calculator's disk, wherever it is mounted, and a mount
+/// left at /mnt/dm41x by a calculator pulled out while mounted.
 fn detach() -> Result<(), String> {
-    let Some((m, _)) = mount() else { return Ok(()) };
-    match sudo(&["/usr/bin/umount", &m.to_string_lossy()]) {
-        true => Ok(()),
-        false => Err(format!("could not unmount {}", m.display())),
+    for _ in 0..4 {
+        let m = match mount() {
+            Some((m, _)) => m,
+            None if std::fs::read_to_string("/proc/mounts").is_ok_and(|t| stale(&t)) => PathBuf::from(POINT),
+            None => return Ok(()),
+        };
+        if !sudo(&["/usr/bin/umount", &m.to_string_lossy()]) {
+            return Err(format!("could not unmount {}", m.display()));
+        }
     }
+    Ok(())
+}
+
+/// True when /mnt/dm41x is mounted from a device that is not the
+/// calculator now: it was pulled out while mounted, and came back under
+/// another name. Mounting on top of that would stack two mounts.
+fn stale(mounts: &str) -> bool {
+    let dev = std::fs::canonicalize(DEV).ok();
+    mounts.lines().any(|l| {
+        let f: Vec<&str> = l.split(' ').collect();
+        f.len() > 1 && f[1] == POINT && dev.as_deref() != Some(Path::new(f[0]))
+    })
 }
 
 /// Where the calculator's disk is mounted, and whether it can be written.
@@ -1611,6 +1632,13 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_mount_left_by_a_pulled_calculator_is_stale() {
+        let left = "/dev/sdz /mnt/dm41x vfat rw,relatime 0 0\n/dev/nvme0n1p2 / ext4 rw 0 0\n";
+        assert!(stale(left));
+        assert!(!stale("/dev/nvme0n1p2 / ext4 rw 0 0\n/dev/sdz /media/stick vfat rw 0 0\n"));
+    }
 
     #[test]
     fn the_library_finds_programs_in_folders_and_their_subfolders() {

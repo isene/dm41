@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.9.1 (2026-11-30)
+
+- A calculator pulled out while mounted left a dead mount at /mnt/dm41x.
+  When it came back under a new device name, dm41 mounted on top of the
+  dead one, and `--unmount` left the dead one behind. dm41 now removes it
+  before mounting and on `--unmount`.
+
 ## 0.9.0 (2026-11-30)
 
 - A card for when the calculator is off: `card PHOTO | line | line` in
