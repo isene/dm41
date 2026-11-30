@@ -420,8 +420,8 @@ pub fn photo(path: &Path) -> Result<Pic, String> {
     Ok(Pic::dither(fit(path, W, H, false)?.iter().map(|v| v.powf(0.75)).collect(), true))
 }
 
-/// A card: the photo at left, and the lines in white on black at right,
-/// the first one larger, each made smaller if it is too wide to fit.
+/// A card: the photo at left, and the lines in bold white on black at
+/// right, the first one larger, each made smaller if it is too wide to fit.
 fn card(path: &Path, lines: &[&str], fonts: &Fonts) -> Result<Pic, String> {
     let face = fit(path, CARD_PHOTO, H, true)?;
     let mut grey = vec![0.0; W * H];
@@ -435,17 +435,17 @@ fn card(path: &Path, lines: &[&str], fonts: &Fonts) -> Result<Pic, String> {
         .iter()
         .enumerate()
         .map(|(i, l)| {
-            let size = if i == 0 { 28.0 } else { 20.0 };
-            let w = fonts.width(l, size, false);
+            let size = if i == 0 { 32.0 } else { 23.0 };
+            let w = fonts.width(l, size, true);
             (*l, if w > room { size * room / w } else { size })
         })
         .collect();
-    let widest = sized.iter().map(|&(l, s)| fonts.width(l, s, false)).fold(0.0, f32::max);
+    let widest = sized.iter().map(|&(l, s)| fonts.width(l, s, true)).fold(0.0, f32::max);
     let x = CARD_PHOTO as f32 + (W as f32 - CARD_PHOTO as f32 - widest) / 2.0;
     let pitch = 45.0;
     let mut top = (H as f32 - (12.0 + pitch * (sized.len().max(1) - 1) as f32 + 20.0)) / 2.0;
     for (i, &(l, s)) in sized.iter().enumerate() {
-        fonts.write(&mut p, l, x, top, s, false, false);
+        fonts.write(&mut p, l, x, top, s, true, false);
         top += if i == 0 { pitch + 12.0 } else { pitch };
     }
     Ok(p)

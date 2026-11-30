@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.9.2 (2026-11-30)
+
+- The card's lines are larger and bold, so no letter breaks up on the
+  calculator's screen.
+
 ## 0.9.1 (2026-11-30)
 
 - A calculator pulled out while mounted left a dead mount at /mnt/dm41x.
