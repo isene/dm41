@@ -1,5 +1,5 @@
 //! Pictures the calculator shows while it is off: tonight's Moon, the
-//! agenda from tock and a photo, each a 400×240 black-and-white BMP in
+//! agenda from tock, a photo and a card, each a 400×240 black-and-white BMP in
 //! the calculator's OFFIMG folder. The calculator shows the next one each
 //! time it is turned off. ~/.dm41/off names the pictures to make, one a
 //! line; without that file dm41 makes none:
@@ -7,6 +7,7 @@
 //!   moon 51.48 0.00       the Moon, with rise and set at that latitude and longitude
 //!   agenda                the next days from `tock --agenda`
 //!   photo ~/Pictures/x.jpg
+//!   card ~/me.jpg | Name | line | line   the photo at left, the lines at right
 
 use ab_glyph::{point, Font, FontVec, PxScale, ScaleFont};
 use std::f64::consts::PI;
@@ -25,7 +26,9 @@ const MOON_N: usize = 512;
 const MOON_WHITE: f64 = 0.72;
 const MOON_SEA: f64 = 0.4;
 const RAMP: f64 = 5.0;
-const KINDS: [&str; 3] = ["moon", "agenda", "photo"];
+const KINDS: [&str; 4] = ["moon", "agenda", "photo", "card"];
+/// Width of the photo on a card; the lines go on black to its right.
+const CARD_PHOTO: usize = 178;
 const DAYS: [&str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 const MONTHS: [&str; 12] =
     ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
@@ -38,7 +41,7 @@ pub struct Pic {
 impl Pic {
     /// Grey 0 (dark) to 1 (light) to ink and paper by error diffusion.
     /// Atkinson's way passes on only six eighths of the error, which keeps
-    /// the Moon crisp; Floyd and Steinberg's passes on all of it, which
+    /// the Moon and the face on a card crisp; Floyd and Steinberg's passes on all of it, which
     /// keeps the middle greys of a photo.
     fn dither(mut grey: Vec<f64>, photo: bool) -> Pic {
         const ATKINSON: [(i64, i64, f64); 6] = [(1, 0, 0.125), (2, 0, 0.125), (-1, 1, 0.125), (0, 1, 0.125), (1, 1, 0.125), (0, 2, 0.125)];
@@ -385,20 +388,67 @@ fn agenda(now: &Now, tock: &str, fonts: &Fonts) -> Pic {
     p
 }
 
-/// A photo cut to fill the screen, its greys spread from black to white
-/// and the middle ones lifted, since dots read darker than a grey.
-pub fn photo(path: &Path) -> Result<Pic, String> {
+/// A photo cut to fill `w`×`h`, as greys 0 (dark) to 1 (light) spread
+/// from black to white. `sharpen` lifts the edges first, so a small face
+/// keeps its eyes and glasses.
+fn fit(path: &Path, w: usize, h: usize, sharpen: bool) -> Result<Vec<f64>, String> {
     let img = image::open(path).map_err(|e| format!("{}: {e}", path.display()))?.to_luma8();
-    let (w, h) = (img.width() as f64, img.height() as f64);
-    let k = (W as f64 / w).max(H as f64 / h);
-    let (cw, ch) = ((W as f64 / k).round() as u32, (H as f64 / k).round() as u32);
+    let k = (w as f64 / img.width() as f64).max(h as f64 / img.height() as f64);
+    let (cw, ch) = ((w as f64 / k).round() as u32, (h as f64 / k).round() as u32);
     let crop = image::imageops::crop_imm(&img, (img.width() - cw.min(img.width())) / 2, (img.height() - ch.min(img.height())) / 2, cw, ch);
-    let small = image::imageops::resize(&crop.to_image(), W as u32, H as u32, image::imageops::FilterType::Triangle);
-    let mut sorted: Vec<u8> = small.as_raw().clone();
-    sorted.sort_unstable();
-    let (lo, hi) = (sorted[sorted.len() / 100] as f64, sorted[sorted.len() * 99 / 100] as f64);
+    let small = image::imageops::resize(&crop.to_image(), w as u32, h as u32, image::imageops::FilterType::Lanczos3);
+    let mut grey: Vec<f64> = small.as_raw().iter().map(|&v| v as f64).collect();
+    if sharpen {
+        let soft = image::imageops::blur(&small, 2.0);
+        for (g, &b) in grey.iter_mut().zip(soft.as_raw()) {
+            let d = *g - b as f64;
+            if d.abs() > 2.0 {
+                *g = (*g + 1.6 * d).clamp(0.0, 255.0);
+            }
+        }
+    }
+    let mut sorted = grey.clone();
+    sorted.sort_unstable_by(f64::total_cmp);
+    let (lo, hi) = (sorted[sorted.len() / 100], sorted[sorted.len() * 99 / 100]);
     let span = (hi - lo).max(1.0);
-    Ok(Pic::dither(small.as_raw().iter().map(|&v| ((v as f64 - lo) / span).clamp(0.0, 1.0).powf(0.75)).collect(), true))
+    Ok(grey.iter().map(|&v| ((v - lo) / span).clamp(0.0, 1.0)).collect())
+}
+
+/// A photo cut to fill the screen, the middle greys lifted, since dots
+/// read darker than a grey.
+pub fn photo(path: &Path) -> Result<Pic, String> {
+    Ok(Pic::dither(fit(path, W, H, false)?.iter().map(|v| v.powf(0.75)).collect(), true))
+}
+
+/// A card: the photo at left, and the lines in white on black at right,
+/// the first one larger, each made smaller if it is too wide to fit.
+fn card(path: &Path, lines: &[&str], fonts: &Fonts) -> Result<Pic, String> {
+    let face = fit(path, CARD_PHOTO, H, true)?;
+    let mut grey = vec![0.0; W * H];
+    for y in 0..H {
+        grey[y * W..y * W + CARD_PHOTO].copy_from_slice(&face[y * CARD_PHOTO..(y + 1) * CARD_PHOTO]);
+    }
+    let mut p = Pic::dither(grey, false);
+    p.fill(CARD_PHOTO, 0, W, H, true);
+    let room = (W - CARD_PHOTO - 24) as f32;
+    let sized: Vec<(&str, f32)> = lines
+        .iter()
+        .enumerate()
+        .map(|(i, l)| {
+            let size = if i == 0 { 28.0 } else { 20.0 };
+            let w = fonts.width(l, size, false);
+            (*l, if w > room { size * room / w } else { size })
+        })
+        .collect();
+    let widest = sized.iter().map(|&(l, s)| fonts.width(l, s, false)).fold(0.0, f32::max);
+    let x = CARD_PHOTO as f32 + (W as f32 - CARD_PHOTO as f32 - widest) / 2.0;
+    let pitch = 45.0;
+    let mut top = (H as f32 - (12.0 + pitch * (sized.len().max(1) - 1) as f32 + 20.0)) / 2.0;
+    for (i, &(l, s)) in sized.iter().enumerate() {
+        fonts.write(&mut p, l, x, top, s, false, false);
+        top += if i == 0 { pitch + 12.0 } else { pitch };
+    }
+    Ok(p)
 }
 
 /// The pictures ~/.dm41/off asks for, by file name, and a note for each
@@ -418,6 +468,11 @@ pub fn make(cfg: &str, now: &Now) -> (Vec<(String, Vec<u8>)>, Vec<String>) {
                 Err(e) => Err(format!("agenda: tock: {e}")),
             },
             "photo" => photo(&crate::expand(arg)),
+            "card" => {
+                let mut parts = arg.split('|').map(str::trim);
+                let path = crate::expand(parts.next().unwrap_or(""));
+                card(&path, &parts.filter(|l| !l.is_empty()).collect::<Vec<_>>(), &fonts)
+            }
             _ => Err(format!("~/.dm41/off: no picture called {kind}")),
         };
         match pic {
@@ -515,6 +570,18 @@ mod tests {
         assert_eq!(weekday(2026, 11, 25), 3);
         assert_eq!(weekday(2000, 1, 1), 6);
         assert_eq!(weekday(2024, 2, 29), 4);
+    }
+
+    #[test]
+    fn a_card_has_the_photo_at_left_and_black_at_right() {
+        let path = std::env::temp_dir().join(format!("dm41-card-{}.png", std::process::id()));
+        image::GrayImage::from_fn(60, 80, |x, _| image::Luma([(x * 4) as u8])).save(&path).unwrap();
+        let p = card(&path, &["Alice", "alice@example.com"], &Fonts { regular: None, bold: None }).unwrap();
+        let _ = std::fs::remove_file(&path);
+        let at = |x0: usize, x1: usize| (0..H).flat_map(|y| (x0..x1).map(move |x| y * W + x)).filter(|&i| !p.ink[i]).count();
+        assert!(at(0, CARD_PHOTO) > CARD_PHOTO * H / 4);
+        assert_eq!(at(CARD_PHOTO, W), 0);
+        assert!(card(Path::new("/nonexistent.jpg"), &[], &Fonts { regular: None, bold: None }).is_err());
     }
 
     #[test]

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.9.0 (2026-11-30)
+
+- A card for when the calculator is off: `card PHOTO | line | line` in
+  `~/.dm41/off` puts the photo at left and the lines in white on black at
+  right, the first line larger. The face is sharpened and dithered like
+  the Moon, so eyes and glasses stay clear.
+
 ## 0.8.1 (2026-11-25)
 
 - The printer's functions (PRA, PRX, ACA and the rest, XROM 29) have
